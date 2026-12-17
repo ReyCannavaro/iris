@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _iris_utils import get_audio_duration_seconds
+from _iris_utils import (
+    align_proportional_words,
+    build_caption_payload,
+    get_audio_duration_seconds,
+)
 
 
 def _align_with_whisper(audio_path: Path, lang: str | None) -> list[dict]:
@@ -36,60 +39,6 @@ def _align_with_whisper(audio_path: Path, lang: str | None) -> list[dict]:
                 }
             )
     return words
-
-
-def _word_weight(token: str) -> tuple[float, float]:
-    """Estimate relative speech weight and trailing pause weight for a word."""
-    clean = re.sub(r"[^\w]", "", token)
-    speech_weight = max(1.5, float(len(clean)) + 1.2)
-    pause_weight = 0.0
-    if token.endswith((",", ";", ":")):
-        pause_weight = 2.2
-    elif token.endswith((".", "!", "?")):
-        pause_weight = 4.0
-    return speech_weight, pause_weight
-
-
-def _align_proportional(text: str, duration_sec: float) -> list[dict]:
-    tokens = [t for t in text.strip().split() if t]
-    if not tokens:
-        return []
-
-    # Leave small natural breath padding at start/end so captions never flash at frame 0
-    total_ms = max(200, int(round(duration_sec * 1000)))
-    lead_ms = min(80, int(total_ms * 0.03))
-    usable_ms = max(150, total_ms - lead_ms - min(80, int(total_ms * 0.03)))
-
-    weights = [_word_weight(t) for t in tokens]
-    total_units = sum(sw + pw for sw, pw in weights)
-    ms_per_unit = usable_ms / max(total_units, 1.0)
-
-    cursor = float(lead_ms)
-    out: list[dict] = []
-    for token, (sw, pw) in zip(tokens, weights):
-        start_ms = int(round(cursor))
-        end_ms = int(round(cursor + sw * ms_per_unit))
-        end_ms = max(start_ms + 60, min(total_ms, end_ms))
-        out.append({"text": token, "startMs": start_ms, "endMs": end_ms})
-        cursor += (sw + pw) * ms_per_unit
-    return out
-
-
-def _group_chunks(words: list[dict], words_per_line: int) -> list[dict]:
-    chunks: list[dict] = []
-    for i in range(0, len(words), words_per_line):
-        group = words[i : i + words_per_line]
-        if not group:
-            continue
-        chunks.append(
-            {
-                "text": " ".join(w["text"] for w in group),
-                "startMs": group[0]["startMs"],
-                "endMs": group[-1]["endMs"],
-                "words": group,
-            }
-        )
-    return chunks
 
 
 def main() -> None:
@@ -124,20 +73,17 @@ def main() -> None:
             raise RuntimeError(
                 "No Whisper alignment available and --text was empty. Pass --text for fallback alignment."
             )
-        words = _align_proportional(args.text, duration_sec)
+        words = align_proportional_words(args.text, duration_sec)
         used_backend = "proportional"
 
-    chunks = _group_chunks(words, max(1, args.words_per_line))
-    payload = {
-        "backend": used_backend,
-        "durationSec": duration_sec,
-        "fps": args.fps,
-        "totalFrames": int(round(duration_sec * args.fps)),
-        "words": words,
-        "chunks": chunks,
-    }
-    if note:
-        payload["note"] = note
+    payload = build_caption_payload(
+        words=words,
+        duration_sec=duration_sec,
+        fps=args.fps,
+        backend=used_backend,
+        words_per_line=args.words_per_line,
+        note=note,
+    )
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -148,7 +94,7 @@ def main() -> None:
                 "backend": used_backend,
                 "output": str(out_path),
                 "wordCount": len(words),
-                "chunkCount": len(chunks),
+                "chunkCount": len(payload["chunks"]),
                 "durationSec": duration_sec,
             },
             indent=2,

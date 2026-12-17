@@ -68,14 +68,15 @@ Consult `references/hybrid-backends.md` for exact flags and fallback behavior.
    ```powershell
    node .agents/skills/iris/scripts/init_video_project.mjs --slug <slug> --preset <preset> --ratio <9:16|16:9|1:1>
    ```
-2. **Produce Voiceover per Scene** (or full VO):
-   - Local/free default (`edge-tts` or Windows offline SAPI):
+2. **Produce Voiceover & Synced Captions per Scene** (or full VO):
+   - Local/free default (`edge-tts` neural voices with native `WordBoundary` sync, falling back to Windows offline SAPI):
      ```powershell
-     python .agents/skills/iris/scripts/tts_generate.py --text "..." --out projects/<slug>/public/assets/audio/scene1.mp3 --backend auto
+     python .agents/skills/iris/scripts/tts_generate.py --text "..." --out projects/<slug>/public/assets/audio/scene1.mp3 --captions-out projects/<slug>/src/data/captions-scene1.json --lang id --backend auto
      ```
+   - Browse available `edge-tts` voices (`--list-voices --lang id` or `en`), and adjust delivery with `--rate` (e.g. `+6%`) or `--pitch` (e.g. `+2Hz`), or pass `--text-file`.
    - Optional API backend (only when user requests and supplies key): `--backend gemini|elevenlabs|openai`.
    - Record exact audio duration in seconds (printed as JSON by `tts_generate.py`) and convert to frames (`Math.ceil(seconds * fps) + paddingFrames`).
-3. **Generate Word-Level Captions**:
+3. **Align External/User-Recorded Audio (when not using `edge-tts --captions-out`)**:
    ```powershell
    python .agents/skills/iris/scripts/caption_align.py --audio projects/<slug>/public/assets/audio/scene1.mp3 --text "..." --out projects/<slug>/src/data/captions-scene1.json
    ```

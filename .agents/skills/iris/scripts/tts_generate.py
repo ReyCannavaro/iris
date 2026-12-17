@@ -1,4 +1,4 @@
-"""Hybrid voiceover generator for Iris (free local defaults + optional API backends)."""
+"""Hybrid voiceover generator for Iris (free edge-tts / SAPI defaults + optional APIs)."""
 
 from __future__ import annotations
 
@@ -17,6 +17,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _iris_utils import (
+    align_proportional_words,
+    attach_original_punctuation,
+    build_caption_payload,
     get_audio_duration_seconds,
     load_env_upwards,
     transcode_audio,
@@ -25,33 +28,111 @@ from _iris_utils import (
 
 DEFAULT_EDGE_VOICES = {
     "id": "id-ID-ArdiNeural",
+    "id-male": "id-ID-ArdiNeural",
     "id-female": "id-ID-GadisNeural",
     "en": "en-US-AndrewNeural",
+    "en-male": "en-US-AndrewNeural",
     "en-female": "en-US-AriaNeural",
+    "en-uk-male": "en-GB-RyanNeural",
+    "en-uk-female": "en-GB-SoniaNeural",
 }
 
 
 def _default_edge_voice(lang: str, voice: str | None) -> str:
     if voice:
         return voice
-    return DEFAULT_EDGE_VOICES.get(lang, DEFAULT_EDGE_VOICES["id"])
+    return DEFAULT_EDGE_VOICES.get(lang.lower(), DEFAULT_EDGE_VOICES["id"])
 
 
-async def _run_edge_tts(text: str, voice: str, rate: str, out_mp3: Path) -> None:
+async def _fetch_edge_voices(lang_filter: str | None, gender_filter: str | None) -> list[dict]:
+    import edge_tts  # type: ignore
+
+    voices = await edge_tts.list_voices()
+    out: list[dict] = []
+    for v in voices:
+        locale = v.get("Locale", "")
+        gender = v.get("Gender", "")
+        if lang_filter and not locale.lower().startswith(lang_filter.lower()):
+            continue
+        if gender_filter and gender.lower() != gender_filter.lower():
+            continue
+        tag = v.get("VoiceTag") or {}
+        out.append(
+            {
+                "shortName": v.get("ShortName"),
+                "locale": locale,
+                "gender": gender,
+                "personalities": tag.get("VoicePersonalities", []),
+                "categories": tag.get("ContentCategories", []),
+            }
+        )
+    return out
+
+
+async def _run_edge_tts_stream(
+    text: str,
+    voice: str,
+    rate: str,
+    pitch: str,
+    volume: str,
+    out_mp3: Path,
+    capture_words: bool,
+) -> list[dict]:
     import edge_tts  # type: ignore
 
     out_mp3.parent.mkdir(parents=True, exist_ok=True)
-    communicate = edge_tts.Communicate(text=text, voice=voice, rate=rate)
-    await communicate.save(str(out_mp3))
+    boundary = "WordBoundary" if capture_words else "SentenceBoundary"
+    communicate = edge_tts.Communicate(
+        text=text,
+        voice=voice,
+        rate=rate,
+        pitch=pitch,
+        volume=volume,
+        boundary=boundary,
+    )
+    audio_bytes = bytearray()
+    word_events: list[dict] = []
+    async for chunk in communicate.stream():
+        ctype = chunk.get("type")
+        if ctype == "audio":
+            audio_bytes.extend(chunk["data"])
+        elif capture_words and ctype == "WordBoundary":
+            offset_ms = int(round(chunk["offset"] / 10_000))
+            dur_ms = max(60, int(round(chunk["duration"] / 10_000)))
+            token = str(chunk.get("text", "")).strip()
+            if token:
+                word_events.append(
+                    {"text": token, "startMs": offset_ms, "endMs": offset_ms + dur_ms}
+                )
+
+    if not audio_bytes:
+        raise RuntimeError("edge-tts returned empty audio stream.")
+    out_mp3.write_bytes(bytes(audio_bytes))
+    return word_events
 
 
-def _generate_edge(text: str, out_path: Path, lang: str, voice: str | None, rate: str) -> str:
+def _generate_edge(
+    text: str,
+    out_path: Path,
+    lang: str,
+    voice: str | None,
+    rate: str,
+    pitch: str,
+    volume: str,
+    capture_words: bool,
+) -> tuple[str, list[dict]]:
     selected_voice = _default_edge_voice(lang, voice)
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp_mp3 = Path(tmp_dir) / "edge_tts.mp3"
-        asyncio.run(_run_edge_tts(text, selected_voice, rate, tmp_mp3))
+        word_events = asyncio.run(
+            _run_edge_tts_stream(
+                text, selected_voice, rate, pitch, volume, tmp_mp3, capture_words
+            )
+        )
         transcode_audio(tmp_mp3, out_path)
-    return selected_voice
+    if capture_words:
+        word_events = attach_original_punctuation(word_events, text)
+    return selected_voice, word_events
 
 
 def _generate_sapi(text: str, out_path: Path, rate_int: int, voice_hint: str | None) -> str:
@@ -177,64 +258,107 @@ def _generate_elevenlabs(text: str, out_path: Path, api_key: str, voice: str | N
     return voice_id
 
 
+def _resolve_input_text(text_arg: str | None, text_file: str | None) -> str:
+    if text_file:
+        return Path(text_file).read_text(encoding="utf-8-sig").strip()
+    if text_arg:
+        return text_arg.strip()
+    raise RuntimeError("Provide --text or --text-file when generating voiceover.")
+
+
 def main() -> None:
     load_env_upwards()
     parser = argparse.ArgumentParser(description="Hybrid voiceover generator for Iris.")
-    parser.add_argument("--text", required=True, help="Narration text to synthesize.")
-    parser.add_argument("--out", required=True, help="Target output audio path (.mp3 or .wav).")
+    parser.add_argument("--text", default=None, help="Narration text to synthesize.")
+    parser.add_argument("--text-file", default=None, help="UTF-8 file containing narration text.")
+    parser.add_argument("--out", default=None, help="Target output audio path (.mp3 or .wav).")
+    parser.add_argument(
+        "--captions-out",
+        default=None,
+        help="Optional path to write Remotion word-level captions JSON (uses native WordBoundary in edge-tts).",
+    )
+    parser.add_argument("--words-per-line", type=int, default=4, help="Words per caption chunk.")
+    parser.add_argument("--fps", type=int, default=30, help="Target FPS for frame metadata.")
     parser.add_argument(
         "--backend",
         default="auto",
         choices=["auto", "edge", "sapi", "gemini", "openai", "elevenlabs"],
     )
-    parser.add_argument("--lang", default="id", help="Voice preset language key (id, id-female, en, en-female).")
+    parser.add_argument(
+        "--lang",
+        default="id",
+        help="Voice preset key (id, id-male, id-female, en, en-male, en-female) or locale prefix for --list-voices.",
+    )
     parser.add_argument("--voice", default=None, help="Explicit voice name or ID.")
-    parser.add_argument("--rate", default="+0%", help="Edge TTS speed (e.g. +5%%, -5%%).")
+    parser.add_argument("--gender", default=None, help="Optional gender filter for --list-voices (Male/Female).")
+    parser.add_argument("--rate", default="+0%", help="Edge TTS speed (e.g. +8%%, -5%%).")
+    parser.add_argument("--pitch", default="+0Hz", help="Edge TTS pitch (e.g. +3Hz, -2Hz).")
+    parser.add_argument("--volume", default="+0%", help="Edge TTS volume (e.g. +0%%).")
     parser.add_argument("--sapi-rate", type=int, default=0, help="Windows SAPI speed (-10 to 10).")
     parser.add_argument("--model", default=None, help="Optional API model override.")
     parser.add_argument("--api-key", default=None, help="Optional API key override.")
+    parser.add_argument(
+        "--list-voices",
+        action="store_true",
+        help="List available edge-tts neural voices (optionally filtered by --lang and --gender) and exit.",
+    )
     args = parser.parse_args()
+
+    if args.list_voices:
+        voices = asyncio.run(_fetch_edge_voices(args.lang, args.gender))
+        print(json.dumps({"count": len(voices), "voices": voices}, indent=2))
+        return
+
+    if not args.out:
+        raise RuntimeError("--out is required unless --list-voices is set.")
+    text = _resolve_input_text(args.text, args.text_file)
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     used_backend = args.backend
     used_voice = args.voice or ""
+    word_events: list[dict] = []
     fallback_note: str | None = None
+    want_captions = bool(args.captions_out)
 
     if args.backend == "auto":
         try:
-            used_voice = _generate_edge(args.text, out_path, args.lang, args.voice, args.rate)
+            used_voice, word_events = _generate_edge(
+                text, out_path, args.lang, args.voice, args.rate, args.pitch, args.volume, want_captions
+            )
             used_backend = "edge"
         except Exception as edge_err:
             fallback_note = f"edge-tts unavailable ({edge_err}); fell back to windows-sapi."
-            used_voice = _generate_sapi(args.text, out_path, args.sapi_rate, args.voice)
+            used_voice = _generate_sapi(text, out_path, args.sapi_rate, args.voice)
             used_backend = "sapi"
     elif args.backend == "edge":
-        used_voice = _generate_edge(args.text, out_path, args.lang, args.voice, args.rate)
+        used_voice, word_events = _generate_edge(
+            text, out_path, args.lang, args.voice, args.rate, args.pitch, args.volume, want_captions
+        )
     elif args.backend == "sapi":
-        used_voice = _generate_sapi(args.text, out_path, args.sapi_rate, args.voice)
+        used_voice = _generate_sapi(text, out_path, args.sapi_rate, args.voice)
     elif args.backend == "gemini":
         key = args.api_key or os.environ.get("GEMINI_API_KEY", "")
         if not key:
             raise RuntimeError("GEMINI_API_KEY is required for --backend gemini.")
         used_voice = _generate_gemini(
-            args.text, out_path, key, args.voice, args.model or "gemini-2.5-flash-preview-tts"
+            text, out_path, key, args.voice, args.model or "gemini-2.5-flash-preview-tts"
         )
     elif args.backend == "openai":
         key = args.api_key or os.environ.get("OPENAI_API_KEY", "")
         if not key:
             raise RuntimeError("OPENAI_API_KEY is required for --backend openai.")
         used_voice = _generate_openai(
-            args.text, out_path, key, args.voice, args.model or "gpt-4o-mini-tts"
+            text, out_path, key, args.voice, args.model or "gpt-4o-mini-tts"
         )
     elif args.backend == "elevenlabs":
         key = args.api_key or os.environ.get("ELEVENLABS_API_KEY", "")
         if not key:
             raise RuntimeError("ELEVENLABS_API_KEY is required for --backend elevenlabs.")
-        used_voice = _generate_elevenlabs(args.text, out_path, key, args.voice)
+        used_voice = _generate_elevenlabs(text, out_path, key, args.voice)
 
     duration = get_audio_duration_seconds(out_path)
-    result = {
+    result: dict = {
         "backend": used_backend,
         "voice": used_voice,
         "output": str(out_path),
@@ -244,6 +368,32 @@ def main() -> None:
     }
     if fallback_note:
         result["note"] = fallback_note
+
+    if args.captions_out:
+        if word_events:
+            caption_backend = "edge-word-boundary"
+            words = word_events
+            caption_note = None
+        else:
+            caption_backend = "proportional"
+            words = align_proportional_words(text, duration)
+            caption_note = "Word boundaries unavailable from TTS backend; used duration-weighted alignment."
+
+        payload = build_caption_payload(
+            words=words,
+            duration_sec=duration,
+            fps=args.fps,
+            backend=caption_backend,
+            words_per_line=args.words_per_line,
+            note=caption_note,
+        )
+        cap_path = Path(args.captions_out)
+        cap_path.parent.mkdir(parents=True, exist_ok=True)
+        cap_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        result["captions_out"] = str(cap_path)
+        result["captions_backend"] = caption_backend
+        result["word_count"] = len(words)
+
     print(json.dumps(result, indent=2))
 
 

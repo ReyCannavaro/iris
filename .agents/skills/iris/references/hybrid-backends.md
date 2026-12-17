@@ -8,8 +8,8 @@ Iris defaults to **local & free** tools and upgrades seamlessly when the user pr
 
 | Backend Flag | Cost / Requirement | Quality & Notes |
 |---|---|---|
-| `auto` (default) | Free | Uses `edge-tts` if installed + online; falls back to `windows-sapi` offline on Windows. |
-| `edge` | Free (`pip install edge-tts`, internet) | Natural neural Indonesian (`id-ID-ArdiNeural`, `id-ID-GadisNeural`) and English voices. |
+| `auto` (default) | Free | Uses `edge-tts` if installed + online (with native `WordBoundary` sync via `--captions-out`); falls back to `windows-sapi` offline on Windows. |
+| `edge` | Free (`pip install edge-tts`, internet) | Natural neural Indonesian (`id-ID-ArdiNeural`, `id-ID-GadisNeural`) and English voices. Supports `--list-voices`, `--rate`, `--pitch`, `--volume`, `--text-file`, and `--captions-out`. |
 | `sapi` | Free, 100% offline (Windows built-in) | Zero Python dependencies; robotic compared to neural voices, great for offline prototyping. |
 | `gemini` | Paid/Free-tier (`GEMINI_API_KEY`) | Uses Gemini TTS-capable endpoint if user supplies key. |
 | `elevenlabs` | Paid/Free-tier (`ELEVENLABS_API_KEY`) | Expressive studio voice cloning/acting if user supplies key + voice ID. |

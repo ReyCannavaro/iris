@@ -1,4 +1,4 @@
-"""Shared utilities for Iris built-in audio, image, and environment scripts."""
+"""Shared utilities for Iris built-in audio, caption, image, and environment scripts."""
 
 from __future__ import annotations
 
@@ -121,3 +121,101 @@ def transcode_audio(src_path: Path, dst_path: Path) -> Path:
     if proc.returncode != 0:
         raise RuntimeError(f"ffmpeg transcode failed: {proc.stderr.strip()}")
     return dst_path
+
+
+def _word_weight(token: str) -> tuple[float, float]:
+    """Estimate relative speech weight and trailing pause weight for a word."""
+    clean = re.sub(r"[^\w]", "", token)
+    speech_weight = max(1.5, float(len(clean)) + 1.2)
+    pause_weight = 0.0
+    if token.endswith((",", ";", ":")):
+        pause_weight = 2.2
+    elif token.endswith((".", "!", "?")):
+        pause_weight = 4.0
+    return speech_weight, pause_weight
+
+
+def align_proportional_words(text: str, duration_sec: float) -> list[dict]:
+    """Compute duration-weighted word timestamps across a known audio length."""
+    tokens = [t for t in text.strip().split() if t]
+    if not tokens:
+        return []
+
+    total_ms = max(200, int(round(duration_sec * 1000)))
+    lead_ms = min(80, int(total_ms * 0.03))
+    usable_ms = max(150, total_ms - lead_ms - min(80, int(total_ms * 0.03)))
+
+    weights = [_word_weight(t) for t in tokens]
+    total_units = sum(sw + pw for sw, pw in weights)
+    ms_per_unit = usable_ms / max(total_units, 1.0)
+
+    cursor = float(lead_ms)
+    out: list[dict] = []
+    for token, (sw, pw) in zip(tokens, weights):
+        start_ms = int(round(cursor))
+        end_ms = int(round(cursor + sw * ms_per_unit))
+        end_ms = max(start_ms + 60, min(total_ms, end_ms))
+        out.append({"text": token, "startMs": start_ms, "endMs": end_ms})
+        cursor += (sw + pw) * ms_per_unit
+    return out
+
+
+def attach_original_punctuation(
+    boundary_words: list[dict], original_text: str
+) -> list[dict]:
+    """Restore original script punctuation onto TTS WordBoundary tokens when counts align."""
+    orig_tokens = [t for t in original_text.strip().split() if t]
+    if not boundary_words or len(orig_tokens) != len(boundary_words):
+        return boundary_words
+
+    norm = lambda s: re.sub(r"[^\w]", "", s).lower()
+    for b_word, o_tok in zip(boundary_words, orig_tokens):
+        if norm(b_word.get("text", "")) != norm(o_tok):
+            return boundary_words
+
+    return [
+        {**b_word, "text": o_tok}
+        for b_word, o_tok in zip(boundary_words, orig_tokens)
+    ]
+
+
+def group_caption_chunks(words: list[dict], words_per_line: int = 4) -> list[dict]:
+    """Group word tokens into short readable caption chunks for WordCaption."""
+    step = max(1, words_per_line)
+    chunks: list[dict] = []
+    for i in range(0, len(words), step):
+        group = words[i : i + step]
+        if not group:
+            continue
+        chunks.append(
+            {
+                "text": " ".join(w["text"] for w in group),
+                "startMs": group[0]["startMs"],
+                "endMs": group[-1]["endMs"],
+                "words": group,
+            }
+        )
+    return chunks
+
+
+def build_caption_payload(
+    words: list[dict],
+    duration_sec: float,
+    fps: int,
+    backend: str,
+    words_per_line: int = 4,
+    note: str | None = None,
+) -> dict:
+    """Build standard Remotion WordCaption JSON payload."""
+    chunks = group_caption_chunks(words, words_per_line)
+    payload: dict = {
+        "backend": backend,
+        "durationSec": duration_sec,
+        "fps": fps,
+        "totalFrames": int(round(duration_sec * fps)),
+        "words": words,
+        "chunks": chunks,
+    }
+    if note:
+        payload["note"] = note
+    return payload
