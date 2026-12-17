@@ -1,0 +1,10 @@
+node_modules/
+__pycache__/
+*.pyc
+.env
+projects/*/node_modules/
+projects/*/out/
+projects/*/.remotion/
+*.mp4
+*.mov
+*.tmp

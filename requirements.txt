@@ -1,0 +1,8 @@
+# Iris built-in local Python dependencies (hybrid defaults)
+Pillow>=10.0.0
+edge-tts>=6.1.0
+imageio-ffmpeg>=0.5.0
+mutagen>=1.47.0
+# Optional: uncomment for local AI background removal and Whisper word alignment
+# rembg>=2.0.50
+# faster-whisper>=1.0.0

@@ -1,0 +1,9 @@
+{
+  "slug": "iris-starter",
+  "title": "Iris Starter Video",
+  "preset": "pop-up-story",
+  "ratio": "9:16",
+  "width": 1080,
+  "height": 1920,
+  "fps": 30
+}
