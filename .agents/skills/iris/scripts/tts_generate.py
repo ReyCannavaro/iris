@@ -1,4 +1,4 @@
-"""Hybrid voiceover generator for Iris (free edge-tts / SAPI defaults + optional APIs)."""
+"""Hybrid voiceover generator for Iris (local edge-tts/SAPI + expressive style APIs)."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from _iris_utils import (
     build_caption_payload,
     get_audio_duration_seconds,
     load_env_upwards,
+    normalize_indonesian_tts_text,
     transcode_audio,
     write_pcm16_wav,
 )
@@ -112,7 +113,8 @@ async def _run_edge_tts_stream(
 
 
 def _generate_edge(
-    text: str,
+    display_text: str,
+    spoken_text: str,
     out_path: Path,
     lang: str,
     voice: str | None,
@@ -126,12 +128,12 @@ def _generate_edge(
         tmp_mp3 = Path(tmp_dir) / "edge_tts.mp3"
         word_events = asyncio.run(
             _run_edge_tts_stream(
-                text, selected_voice, rate, pitch, volume, tmp_mp3, capture_words
+                spoken_text, selected_voice, rate, pitch, volume, tmp_mp3, capture_words
             )
         )
         transcode_audio(tmp_mp3, out_path)
     if capture_words:
-        word_events = attach_original_punctuation(word_events, text)
+        word_events = attach_original_punctuation(word_events, display_text)
     return selected_voice, word_events
 
 
@@ -184,15 +186,23 @@ def _post_json(url: str, payload: dict, headers: dict[str, str]) -> bytes:
 
 
 def _generate_gemini(
-    text: str, out_path: Path, api_key: str, voice: str | None, model: str
+    text: str,
+    out_path: Path,
+    api_key: str,
+    voice: str | None,
+    model: str,
+    style: str | None,
 ) -> str:
     voice_name = voice or "Puck"
     url = (
         f"https://generativelanguage.googleapis.com/v1beta/models/"
         f"{model}:generateContent?key={api_key}"
     )
+    part_payload: dict = {"text": text}
+    if style:
+        part_payload["speechMetadata"] = {"style": style}
     payload = {
-        "contents": [{"parts": [{"text": text}]}],
+        "contents": [{"role": "user", "parts": [part_payload]}],
         "generationConfig": {
             "responseModalities": ["AUDIO"],
             "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_name}}},
@@ -221,11 +231,23 @@ def _generate_gemini(
 
 
 def _generate_openai(
-    text: str, out_path: Path, api_key: str, voice: str | None, model: str
+    text: str,
+    out_path: Path,
+    api_key: str,
+    voice: str | None,
+    model: str,
+    style: str | None,
 ) -> str:
     voice_name = voice or "alloy"
     fmt = "wav" if out_path.suffix.lower() == ".wav" else "mp3"
-    payload = {"model": model, "input": text, "voice": voice_name, "response_format": fmt}
+    payload: dict = {
+        "model": model,
+        "input": text,
+        "voice": voice_name,
+        "response_format": fmt,
+    }
+    if style and "gpt-4o" in model:
+        payload["instructions"] = style
     raw = _post_json(
         "https://api.openai.com/v1/audio/speech",
         payload,
@@ -238,10 +260,27 @@ def _generate_openai(
     return voice_name
 
 
-def _generate_elevenlabs(text: str, out_path: Path, api_key: str, voice: str | None) -> str:
+def _generate_elevenlabs(
+    text: str,
+    out_path: Path,
+    api_key: str,
+    voice: str | None,
+    stability: float,
+    similarity: float,
+    style_strength: float,
+) -> str:
     voice_id = voice or os.environ.get("ELEVENLABS_VOICE_ID") or "21m00Tcm4TlvDq8ikWAM"
     url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
-    payload = {"text": text, "model_id": "eleven_multilingual_v2"}
+    payload = {
+        "text": text,
+        "model_id": "eleven_multilingual_v2",
+        "voice_settings": {
+            "stability": stability,
+            "similarity_boost": similarity,
+            "style": style_strength,
+            "use_speaker_boost": True,
+        },
+    }
     raw = _post_json(
         url,
         payload,
@@ -275,7 +314,7 @@ def main() -> None:
     parser.add_argument(
         "--captions-out",
         default=None,
-        help="Optional path to write Remotion word-level captions JSON (uses native WordBoundary in edge-tts).",
+        help="Optional path to write Remotion word-level captions JSON.",
     )
     parser.add_argument("--words-per-line", type=int, default=4, help="Words per caption chunk.")
     parser.add_argument("--fps", type=int, default=30, help="Target FPS for frame metadata.")
@@ -287,13 +326,26 @@ def main() -> None:
     parser.add_argument(
         "--lang",
         default="id",
-        help="Voice preset key (id, id-male, id-female, en, en-male, en-female) or locale prefix for --list-voices.",
+        help="Voice preset key (id, id-male, id-female, en, en-male, en-female) or locale prefix.",
     )
     parser.add_argument("--voice", default=None, help="Explicit voice name or ID.")
     parser.add_argument("--gender", default=None, help="Optional gender filter for --list-voices (Male/Female).")
     parser.add_argument("--rate", default="+0%", help="Edge TTS speed (e.g. +8%%, -5%%).")
     parser.add_argument("--pitch", default="+0Hz", help="Edge TTS pitch (e.g. +3Hz, -2Hz).")
     parser.add_argument("--volume", default="+0%", help="Edge TTS volume (e.g. +0%%).")
+    parser.add_argument(
+        "--style",
+        default=None,
+        help="Acting tone/instructions for Gemini/OpenAI expressive TTS (e.g. 'casual energetic Indonesian storyteller').",
+    )
+    parser.add_argument(
+        "--no-normalize-id",
+        action="store_true",
+        help="Disable automatic Indonesian loanword phonetic respelling for edge-tts/sapi.",
+    )
+    parser.add_argument("--eleven-stability", type=float, default=0.45)
+    parser.add_argument("--eleven-similarity", type=float, default=0.78)
+    parser.add_argument("--eleven-style", type=float, default=0.35)
     parser.add_argument("--sapi-rate", type=int, default=0, help="Windows SAPI speed (-10 to 10).")
     parser.add_argument("--model", default=None, help="Optional API model override.")
     parser.add_argument("--api-key", default=None, help="Optional API key override.")
@@ -311,7 +363,13 @@ def main() -> None:
 
     if not args.out:
         raise RuntimeError("--out is required unless --list-voices is set.")
-    text = _resolve_input_text(args.text, args.text_file)
+    display_text = _resolve_input_text(args.text, args.text_file)
+    is_id = args.lang.lower().startswith("id")
+    spoken_local_text = (
+        normalize_indonesian_tts_text(display_text)
+        if (is_id and not args.no_normalize_id)
+        else display_text
+    )
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -324,38 +382,72 @@ def main() -> None:
     if args.backend == "auto":
         try:
             used_voice, word_events = _generate_edge(
-                text, out_path, args.lang, args.voice, args.rate, args.pitch, args.volume, want_captions
+                display_text,
+                spoken_local_text,
+                out_path,
+                args.lang,
+                args.voice,
+                args.rate,
+                args.pitch,
+                args.volume,
+                want_captions,
             )
             used_backend = "edge"
         except Exception as edge_err:
             fallback_note = f"edge-tts unavailable ({edge_err}); fell back to windows-sapi."
-            used_voice = _generate_sapi(text, out_path, args.sapi_rate, args.voice)
+            used_voice = _generate_sapi(spoken_local_text, out_path, args.sapi_rate, args.voice)
             used_backend = "sapi"
     elif args.backend == "edge":
         used_voice, word_events = _generate_edge(
-            text, out_path, args.lang, args.voice, args.rate, args.pitch, args.volume, want_captions
+            display_text,
+            spoken_local_text,
+            out_path,
+            args.lang,
+            args.voice,
+            args.rate,
+            args.pitch,
+            args.volume,
+            want_captions,
         )
     elif args.backend == "sapi":
-        used_voice = _generate_sapi(text, out_path, args.sapi_rate, args.voice)
+        used_voice = _generate_sapi(spoken_local_text, out_path, args.sapi_rate, args.voice)
     elif args.backend == "gemini":
         key = args.api_key or os.environ.get("GEMINI_API_KEY", "")
         if not key:
             raise RuntimeError("GEMINI_API_KEY is required for --backend gemini.")
         used_voice = _generate_gemini(
-            text, out_path, key, args.voice, args.model or "gemini-2.5-flash-preview-tts"
+            display_text,
+            out_path,
+            key,
+            args.voice,
+            args.model or "gemini-2.5-flash-preview-tts",
+            args.style,
         )
     elif args.backend == "openai":
         key = args.api_key or os.environ.get("OPENAI_API_KEY", "")
         if not key:
             raise RuntimeError("OPENAI_API_KEY is required for --backend openai.")
         used_voice = _generate_openai(
-            text, out_path, key, args.voice, args.model or "gpt-4o-mini-tts"
+            display_text,
+            out_path,
+            key,
+            args.voice,
+            args.model or "gpt-4o-mini-tts",
+            args.style,
         )
     elif args.backend == "elevenlabs":
         key = args.api_key or os.environ.get("ELEVENLABS_API_KEY", "")
         if not key:
             raise RuntimeError("ELEVENLABS_API_KEY is required for --backend elevenlabs.")
-        used_voice = _generate_elevenlabs(text, out_path, key, args.voice)
+        used_voice = _generate_elevenlabs(
+            display_text,
+            out_path,
+            key,
+            args.voice,
+            args.eleven_stability,
+            args.eleven_similarity,
+            args.eleven_style,
+        )
 
     duration = get_audio_duration_seconds(out_path)
     result: dict = {
@@ -368,6 +460,8 @@ def main() -> None:
     }
     if fallback_note:
         result["note"] = fallback_note
+    if args.style:
+        result["style"] = args.style
 
     if args.captions_out:
         if word_events:
@@ -376,7 +470,7 @@ def main() -> None:
             caption_note = None
         else:
             caption_backend = "proportional"
-            words = align_proportional_words(text, duration)
+            words = align_proportional_words(display_text, duration)
             caption_note = "Word boundaries unavailable from TTS backend; used duration-weighted alignment."
 
         payload = build_caption_payload(

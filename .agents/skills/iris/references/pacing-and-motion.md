@@ -22,7 +22,9 @@ In `1080x1920` (TikTok / Instagram Reels / YouTube Shorts), platform UI covers t
 - **Right Safe Margin**: Leave `120px` on the right edge clear of critical small labels (like/comment/share buttons sit there).
 - **Left Margin**: At least `72px`.
 
-## 4. Typography Readability
-- Minimum body/caption font size at `1080px` width: `44px`–`56px` bold with dark stroke or high-contrast pill backdrop.
-- Keep `WordCaption` chunks to **3–5 words per line** so viewers scan instantly.
+## 4. Typography & Composition Guardrails
+- Minimum body/caption font size at `1080px` width: `44px`–`56px` bold with dark stroke (`pop-outline`, default) or high-contrast pill backdrop (`pill-dark`).
+- Never use CSS `transition` on Remotion captions or animated nodes; always animate with `spring()` / `interpolate()` and keep horizontal word spacing generous (`gap: 16px`) so highlighted words never merge together.
+- Keep `WordCaption` chunks to **3–5 words per line** centered symmetrically (`left: 72, right: 72` in `9:16`) so viewers scan instantly.
+- **Anti-Overlap Rule**: Place `headline` banners in the top zone (`~10%`–`18%`), stacked `toasts` / floating cards in the upper-middle zone (`26%`–`48%`, leaving `>= 10%` vertical gap between stacked cards), and grounded characters/desks on the lower ground plane (`yPercent: 76%–84%`) with `groundShadow: true` so cards never collide with character heads.
 - Never place low-contrast colored text directly over busy illustrations without a subtle drop shadow, outline, or card surface.

@@ -1,13 +1,17 @@
 import React from "react";
-import { useCurrentFrame, useVideoConfig } from "remotion";
-import { CaptionData } from "../types";
+import { interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
+import { CaptionData, CaptionStyleMode } from "../types";
 import { COLORS, SAFE_AREA } from "./theme";
 
 interface WordCaptionProps {
   captions?: CaptionData;
+  captionStyle?: CaptionStyleMode;
 }
 
-export const WordCaption: React.FC<WordCaptionProps> = ({ captions }) => {
+export const WordCaption: React.FC<WordCaptionProps> = ({
+  captions,
+  captionStyle = "pop-outline",
+}) => {
   const frame = useCurrentFrame();
   const { fps, width, height } = useVideoConfig();
 
@@ -30,12 +34,15 @@ export const WordCaption: React.FC<WordCaptionProps> = ({ captions }) => {
     ? SAFE_AREA.vertical.bottomPx
     : SAFE_AREA.landscape.bottomPx;
 
+  const isPill = captionStyle === "pill-dark";
+
   return (
     <div
       style={{
         position: "absolute",
-        left: 64,
-        right: 64,
+        // Keep caption box strictly centered so it never drifts off-axis
+        left: isVertical ? SAFE_AREA.vertical.sidePx : SAFE_AREA.landscape.sidePx,
+        right: isVertical ? SAFE_AREA.vertical.sidePx : SAFE_AREA.landscape.sidePx,
         bottom: bottomOffset,
         display: "flex",
         justifyContent: "center",
@@ -48,28 +55,48 @@ export const WordCaption: React.FC<WordCaptionProps> = ({ captions }) => {
           display: "inline-flex",
           flexWrap: "wrap",
           justifyContent: "center",
-          gap: "8px 12px",
-          padding: "12px 22px",
-          borderRadius: 18,
-          backgroundColor: "rgba(15, 23, 42, 0.72)",
-          backdropFilter: "blur(6px)",
+          alignItems: "baseline",
+          gap: "8px 16px",
+          padding: isPill ? "12px 24px" : "8px 16px",
+          borderRadius: isPill ? 18 : 0,
+          backgroundColor: isPill ? "rgba(15, 23, 42, 0.78)" : "transparent",
+          backdropFilter: isPill ? "blur(6px)" : undefined,
         }}
       >
         {activeChunk.words.map((word, idx) => {
+          const wordStartFrame = (word.startMs / 1000) * fps;
           const isSpoken =
-            currentMs >= word.startMs && currentMs <= word.endMs + 90;
+            currentMs >= word.startMs && currentMs <= word.endMs + 45;
+          const hasStarted = currentMs >= word.startMs;
+
+          const pop = hasStarted
+            ? spring({
+                frame: Math.max(0, frame - wordStartFrame),
+                fps,
+                config: { damping: 14, stiffness: 260, mass: 0.5 },
+              })
+            : 0;
+
+          const liftY = isSpoken ? interpolate(pop, [0, 1], [0, -4]) : 0;
+          const wordScale = isSpoken ? interpolate(pop, [0, 1], [1, 1.04]) : 1;
+
           return (
             <span
               key={`${word.startMs}-${idx}`}
               style={{
+                display: "inline-block",
+                padding: "0 2px",
                 fontFamily: "system-ui, -apple-system, Segoe UI, sans-serif",
-                fontWeight: 800,
-                fontSize: isVertical ? 46 : 40,
-                lineHeight: 1.2,
+                fontWeight: 900,
+                fontSize: isVertical ? 48 : 42,
+                lineHeight: 1.22,
                 color: isSpoken ? COLORS.highlightYellow : "#FFFFFF",
-                transform: isSpoken ? "scale(1.06)" : "scale(1)",
-                transition: "transform 80ms ease-out",
-                textShadow: "0 3px 8px rgba(0,0,0,0.65)",
+                transform: `translateY(${liftY}px) scale(${wordScale})`,
+                WebkitTextStroke: isPill ? undefined : "7px #0F172A",
+                paintOrder: "stroke fill",
+                textShadow: isPill
+                  ? "0 3px 8px rgba(0,0,0,0.65)"
+                  : "0 5px 14px rgba(15, 23, 42, 0.78)",
               }}
             >
               {word.text}

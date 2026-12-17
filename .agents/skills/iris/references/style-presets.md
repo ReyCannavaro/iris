@@ -7,10 +7,10 @@ Iris ships with modular scene presets in `assets/remotion-starter/src/presets/`.
 ## 1. `pop-up-story` (2.5D Paper Cutout & Diorama)
 Best for personal journeys, storytelling, brand origin stories, and playful explainers.
 - **Visual Signature**:
-  - Multi-layered 2.5D depth (sky/backdrop, mid-ground buildings/trees, foreground stage grid/ground plane).
-  - Assets wrapped in `<PaperCutout>` with crisp white sticker outlines and soft drop shadows.
-  - Pop-up transitions (`rotateX` unfolding from 90° flat to 0° upright) with spring physics.
-  - Floating badges, toast notifications, and word-by-word highlighted bottom captions.
+  - Multi-layered 2.5D depth: sky gradient + paper clouds + built-in `<StageBackdrop>` (`office`, `campus`, `room`, `minimal`) + full-bleed perspective ground plane (`66%`–`100%`) + subtle ambient sparkles.
+  - Assets wrapped in `<PaperCutout>` (via `src`, `componentKey` in `componentRegistry`, or `label`) with crisp white sticker outlines, soft drop shadows, and `groundShadow` contact ellipses.
+  - Pop-up transitions (`rotateX` unfolding from 90° flat to 0° upright) with spring physics and smooth scene-to-scene `<SceneTransition>` (`book-flip`, `slide-up`, `fade`).
+  - Auto-spaced `ToastNotification` cards and `pop-outline` word-by-word highlighted bottom captions.
 - **Recommended Assets**:
   - Character cutouts in 3–5 expressions/poses (`idle`, `wave`, `think`, `celebrate`).
   - Separated foreground/midground props processed via `image_prep.py --remove-bg --sticker-outline 10 --shadow`.

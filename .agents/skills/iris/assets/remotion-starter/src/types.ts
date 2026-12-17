@@ -1,7 +1,14 @@
+import type React from "react";
+
 export type ScenePresetType =
   | "pop-up-story"
   | "kinetic-explainer"
   | "ui-showcase";
+
+export type BackdropPreset = "office" | "campus" | "room" | "minimal";
+export type EntranceMode = "pop" | "paper-stand" | "slide-up" | "fade";
+export type SceneTransitionMode = "cut" | "book-flip" | "slide-up" | "fade";
+export type CaptionStyleMode = "pop-outline" | "pill-dark";
 
 export interface WordToken {
   text: string;
@@ -36,6 +43,8 @@ export interface PopUpLayer {
   id: string;
   /** Path relative to public/, e.g. "assets/images/tree.png" */
   src?: string;
+  /** Key in componentRegistry passed to MainVideo for custom animated SVG components */
+  componentKey?: string;
   /** Optional fallback text/emoji badge if image asset is not yet added */
   label?: string;
   xPercent: number;
@@ -45,6 +54,8 @@ export interface PopUpLayer {
   zIndex?: number;
   idleBob?: boolean;
   stickerRim?: boolean;
+  groundShadow?: boolean;
+  entranceMode?: EntranceMode;
 }
 
 export interface ToastItem {
@@ -73,7 +84,11 @@ export interface IrisSceneConfig {
   /** Path relative to public/, e.g. "assets/audio/scene1.mp3" */
   voiceoverSrc?: string;
   captions?: CaptionData;
+  captionStyle?: CaptionStyleMode;
   sfxCues?: AudioCue[];
+  backdrop?: BackdropPreset;
+  sparkles?: boolean;
+  transition?: SceneTransitionMode;
   skyColors?: [string, string];
   groundColor?: string;
   accentColor?: string;
@@ -96,5 +111,8 @@ export interface IrisVideoManifest {
   title: string;
   bgmSrc?: string;
   bgmVolume?: number;
+  captionStyle?: CaptionStyleMode;
   scenes: IrisSceneConfig[];
 }
+
+export type ComponentRegistry = Record<string, React.ReactNode>;

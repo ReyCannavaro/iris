@@ -18,14 +18,14 @@ export const SPRING_PRESETS = {
 
 export const SAFE_AREA = {
   vertical: {
-    topPx: 190,
-    bottomPx: 260,
+    topPx: 165,
+    bottomPx: 215,
     sidePx: 72,
     rightUiMarginPx: 110,
   },
   landscape: {
-    topPx: 72,
-    bottomPx: 110,
+    topPx: 64,
+    bottomPx: 88,
     sidePx: 96,
     rightUiMarginPx: 96,
   },

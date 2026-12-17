@@ -10,28 +10,32 @@ const TONE_MAP: Record<NonNullable<ToastItem["tone"]>, { bg: string; badge: stri
   warning: { bg: "#FFF1F2", badge: COLORS.accentCoral },
 };
 
-export const ToastNotification: React.FC<{ item: ToastItem }> = ({ item }) => {
+export const ToastNotification: React.FC<{
+  item: ToastItem;
+  slotIndex?: number;
+}> = ({ item, slotIndex = 0 }) => {
   const palette = TONE_MAP[item.tone || "neutral"];
+  const topPercent = item.yPercent ?? 26 + slotIndex * 10.5;
   return (
     <div
       style={{
         position: "absolute",
         left: `${item.xPercent ?? 50}%`,
-        top: `${item.yPercent ?? 28}%`,
+        top: `${topPercent}%`,
         transform: "translate(-50%, -50%)",
-        zIndex: 35,
+        zIndex: 35 + slotIndex,
       }}
     >
       <SpringPop delayFrames={item.delayFrames} mode="pop">
         <div
           style={{
-            minWidth: 340,
-            maxWidth: 540,
-            padding: "16px 22px",
+            minWidth: 380,
+            maxWidth: 620,
+            padding: "16px 24px",
             backgroundColor: palette.bg,
             border: `4px solid ${COLORS.borderDark}`,
             borderRadius: 18,
-            boxShadow: "0 10px 24px rgba(15, 23, 42, 0.22)",
+            boxShadow: "0 10px 24px rgba(15, 23, 42, 0.2)",
             display: "flex",
             alignItems: "center",
             gap: 14,
@@ -48,14 +52,14 @@ export const ToastNotification: React.FC<{ item: ToastItem }> = ({ item }) => {
             }}
           />
           <div>
-            <div style={{ fontWeight: 800, fontSize: 26, color: COLORS.ink }}>
+            <div style={{ fontWeight: 800, fontSize: 27, color: COLORS.ink }}>
               {item.title}
             </div>
             {item.subtitle ? (
               <div
                 style={{
                   fontWeight: 600,
-                  fontSize: 20,
+                  fontSize: 21,
                   color: COLORS.mutedText,
                   marginTop: 4,
                 }}

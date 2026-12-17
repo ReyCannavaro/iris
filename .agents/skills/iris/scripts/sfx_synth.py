@@ -37,7 +37,7 @@ def _synth_whoosh(duration: float = 0.36) -> list[float]:
     out: list[float] = []
     low = 0.0
     for i in range(n):
-        t = i / duration
+        t = i / max(1, n - 1)
         # Bell-shaped volume envelope with exponential tail
         env = (math.sin(t * math.pi) ** 1.6) * 0.65
         white = rng.uniform(-1.0, 1.0)

@@ -9,6 +9,31 @@ import subprocess
 import wave
 from pathlib import Path
 
+INDONESIAN_PHONETIC_MAP = {
+    "task": "tas",
+    "tasks": "tas",
+    "deck": "dek",
+    "socmed": "sosmed",
+    "deadline": "dedlain",
+    "overthinking": "ofertingking",
+    "feedback": "fidbek",
+    "startup": "startap",
+    "typo": "taipo",
+    "preview": "priviu",
+    "workflow": "workflou",
+    "brief": "brif",
+    "draft": "draf",
+    "insight": "insait",
+    "meeting": "miting",
+    "pitching": "picing",
+    "remote": "rimot",
+    "script": "skrip",
+    "update": "apdeit",
+    "upload": "aplod",
+    "download": "daunlod",
+    "skill": "skil",
+}
+
 
 def load_env_upwards(start_path: Path | None = None) -> dict[str, str]:
     """Load key=value pairs from the nearest .env file without overriding os.environ."""
@@ -123,6 +148,26 @@ def transcode_audio(src_path: Path, dst_path: Path) -> Path:
     return dst_path
 
 
+def normalize_indonesian_tts_text(text: str) -> str:
+    """Respell common English loanwords phonetically so Indonesian TTS reads naturally."""
+    # Strip inline vocal tags like <laugh> / <breath> if sent to engines that read brackets aloud
+    cleaned = re.sub(r"<[^>]+>", " ", text)
+    tokens = cleaned.split()
+    out: list[str] = []
+    for token in tokens:
+        match = re.match(r"^([^\w]*)([\w-]+)([^\w]*)$", token)
+        if not match:
+            out.append(token)
+            continue
+        lead, core, trail = match.groups()
+        parts = core.split("-")
+        mapped_parts = [
+            INDONESIAN_PHONETIC_MAP.get(p.lower(), p) for p in parts
+        ]
+        out.append(f"{lead}{'-'.join(mapped_parts)}{trail}")
+    return " ".join(out)
+
+
 def _word_weight(token: str) -> tuple[float, float]:
     """Estimate relative speech weight and trailing pause weight for a word."""
     clean = re.sub(r"[^\w]", "", token)
@@ -137,7 +182,8 @@ def _word_weight(token: str) -> tuple[float, float]:
 
 def align_proportional_words(text: str, duration_sec: float) -> list[dict]:
     """Compute duration-weighted word timestamps across a known audio length."""
-    tokens = [t for t in text.strip().split() if t]
+    clean_display = re.sub(r"<[^>]+>", " ", text)
+    tokens = [t for t in clean_display.strip().split() if t]
     if not tokens:
         return []
 
@@ -163,15 +209,11 @@ def align_proportional_words(text: str, duration_sec: float) -> list[dict]:
 def attach_original_punctuation(
     boundary_words: list[dict], original_text: str
 ) -> list[dict]:
-    """Restore original script punctuation onto TTS WordBoundary tokens when counts align."""
-    orig_tokens = [t for t in original_text.strip().split() if t]
+    """Restore original script spelling and punctuation onto TTS WordBoundary tokens."""
+    clean_display = re.sub(r"<[^>]+>", " ", original_text)
+    orig_tokens = [t for t in clean_display.strip().split() if t]
     if not boundary_words or len(orig_tokens) != len(boundary_words):
         return boundary_words
-
-    norm = lambda s: re.sub(r"[^\w]", "", s).lower()
-    for b_word, o_tok in zip(boundary_words, orig_tokens):
-        if norm(b_word.get("text", "")) != norm(o_tok):
-            return boundary_words
 
     return [
         {**b_word, "text": o_tok}
